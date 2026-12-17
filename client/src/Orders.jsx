@@ -68,7 +68,7 @@ const Home = () => {
             ) : (
                 <Stack h={"80vh"} alignItems="center" justifyContent="center" direction={["column", "row"]}>
                     {orders.map((order) => (
-                        <OrderCard key={order._id} order_id={order._id} amount={order.totalCost} paymentStatus={order.paymentStatus} deliveryStatus={order.deliveryStatus} paymentHandler={paymentHandler}/>
+                        <OrderCard key={order.id} order_id={order.id} amount={order.totalCost} paymentStatus={order.paymentStatus} deliveryStatus={order.deliveryStatus} paymentHandler={paymentHandler}/>
                     ))}
                 </Stack>
             )}

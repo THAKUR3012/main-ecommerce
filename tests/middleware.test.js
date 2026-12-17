@@ -1,18 +1,18 @@
 import request from 'supertest';
 import app from '../app.js';
-import { mongoConnect, mongoDisconnect } from '../services/mongo.js';
+import { dbConnect, dbDisconnect } from '../db/index.js';
 
 describe('Middlewares', () => {
     beforeAll(async () => {
-        await mongoConnect();
+        await dbConnect();
     });
 
     afterAll(async () => {
-        await mongoDisconnect();
+        await dbDisconnect();
     });
 
     afterEach(async () => {
-        
+
     });
 
     describe('GET /api/v1/invalidRoute', () => {

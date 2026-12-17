@@ -1,13 +1,12 @@
 import request from 'supertest';
-import Product from '../models/Product.js';
-import User from '../models/User.js'
-import Order from '../models/Order.js';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
+import { eq } from 'drizzle-orm';
 import app from '../app.js';
 import dotenv from 'dotenv';
 dotenv.config();
-import { mongoConnect, mongoDisconnect } from '../services/mongo.js';
+import { db, dbConnect, dbDisconnect } from '../db/index.js';
+import { products, users, orders } from '../db/schema.js';
 
 describe('Orders endpoints', () => {
     const password = 'P@ssw0rd';
@@ -15,49 +14,48 @@ describe('Orders endpoints', () => {
     let cookie = null;
 
     beforeAll(async () => {
-        await mongoConnect();
-        await User.deleteMany();
-        await Product.deleteMany();
-        await Order.deleteMany();
+        await dbConnect();
+        await db.delete(users);
+        await db.delete(products);
+        await db.delete(orders);
     });
 
     afterAll(async () => {
-        await User.deleteMany();
-        await mongoDisconnect();
+        await db.delete(users);
+        await dbDisconnect();
     });
 
     afterEach(async () => {
-        await User.updateOne(
-            { _id: savedUser._id.toString() },
-            { $set: { cart: [] } }
-        );
-        await Product.deleteMany();
-        await Order.deleteMany();
+        if (savedUser) {
+            await db.update(users).set({ cart: [] }).where(eq(users.id, savedUser.id));
+        }
+        await db.delete(products);
+        await db.delete(orders);
     });
 
     describe('GET /api/v1/order', () => {
         it('should login registered user', async () => {
             const salt = await bcrypt.genSalt();
             const hashedPassword = await bcrypt.hash(password, salt);
-            const user = new User({
+            const [result] = await db.insert(users).values({
                 firstName: 'Ashish',
-                lastName: "Something",
+                lastName: 'Something',
                 email: 'testing@gmail.com',
                 password: hashedPassword,
                 address: 'Kathmandu',
-            })
-            savedUser = await user.save();
+                cart: [],
+            });
+            const [user] = await db.select().from(users).where(eq(users.id, result.insertId));
+            savedUser = user;
 
             const response = await request(app)
-                .post(`/api/v1/auth/login`)
-                .send(
-                    {
-                        email: savedUser.email,
-                        password: password
-                    }
-                )
+                .post('/api/v1/auth/login')
+                .send({
+                    email: savedUser.email,
+                    password,
+                })
                 .set('Accept', 'application/json');
-            
+
             expect(response.status).toBe(200);
             expect(response.body.success).toBe(true);
             expect(response.body.user).toMatchObject({
@@ -66,78 +64,74 @@ describe('Orders endpoints', () => {
                 lastName: savedUser.lastName,
                 address: savedUser.address,
                 cart: [],
-                occupation: null
+                occupation: null,
             });
-            
+
             cookie = response.headers['set-cookie'][0].split(';')[0];
-        })
+        });
 
         it('should return all orders', async () => {
-            const product1 = new Product({
+            const [p1Res] = await db.insert(products).values({
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
                 imageUrl: 'https://example.com/image1.jpg',
                 rating: 4.5,
                 ratings: [
-                    { userId: 'user1', value: 4 },
-                    { userId: 'user2', value: 5 }
+                    { userId: 1, value: 4 },
+                    { userId: 2, value: 5 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const product2 = new Product({
+            const [p2Res] = await db.insert(products).values({
                 name: 'Product 2',
                 description: 'Description 2',
                 cost: 20,
                 imageUrl: 'https://example.com/image2.jpg',
                 rating: 3.5,
                 ratings: [
-                    { userId: 'user1', value: 3 },
-                    { userId: 'user3', value: 4 }
+                    { userId: 1, value: 3 },
+                    { userId: 3, value: 4 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const savedProduct1 = await product1.save();
-            const savedProduct2 = await product2.save();
-            const order1 = new Order({
-                userId: savedUser._id.toString(),
-                products: [
-                    { productId: savedProduct1._id.toString(), quantity: 1 },
-                    { productId: savedProduct2._id.toString(), quantity: 2 }
-                ],
-                totalCost: 50,
-                paymentId: '1234',
-                paymentStatus: 'Confirmed',
-                address: savedUser.address,
-                deliveryStatus: 'Pending'
-            });
-            const order2 = new Order({
-                userId: savedUser._id.toString(),
-                products: [
-                    { productId: product1._id.toString(), quantity: 1 }
-                ],
-                totalCost: 10,
-                paymentId: '2344',
-                paymentStatus: 'Pending',
-                address: savedUser.address,
-                deliveryStatus: 'Pending'
-            });
-            const order3 = new Order({
-                userId: '1234',
-                products: [
-                    { productId: product1._id.toString(), quantity: 1 }
-                ],
-                totalCost: 10,
-                paymentId: '1345',
-                paymentStatus: 'Pending',
-                address: savedUser.address,
-                deliveryStatus: 'Pending'
-            });
-            await order1.save();
-            await order2.save();
-            await order3.save();
+            const savedProduct1Id = p1Res.insertId;
+            const savedProduct2Id = p2Res.insertId;
+
+            await db.insert(orders).values([
+                {
+                    userId: savedUser.id,
+                    products: [
+                        { productId: savedProduct1Id, quantity: 1 },
+                        { productId: savedProduct2Id, quantity: 2 },
+                    ],
+                    totalCost: 50,
+                    paymentId: '1234',
+                    paymentStatus: 'Confirmed',
+                    address: savedUser.address,
+                    deliveryStatus: 'Pending',
+                },
+                {
+                    userId: savedUser.id,
+                    products: [{ productId: savedProduct1Id, quantity: 1 }],
+                    totalCost: 10,
+                    paymentId: '2344',
+                    paymentStatus: 'Pending',
+                    address: savedUser.address,
+                    deliveryStatus: 'Pending',
+                },
+                {
+                    userId: 1234,
+                    products: [{ productId: savedProduct1Id, quantity: 1 }],
+                    totalCost: 10,
+                    paymentId: '1345',
+                    paymentStatus: 'Pending',
+                    address: savedUser.address,
+                    deliveryStatus: 'Pending',
+                },
+            ]);
 
             const response = await request(app)
                 .get('/api/v1/order')
@@ -148,7 +142,7 @@ describe('Orders endpoints', () => {
             expect(response.body.orders.length).toBe(2);
             expect(response.body.orders[0].products.length).toBe(1);
             expect(response.body.orders[0].products[0].product).toMatchObject({
-                _id: savedProduct1._id.toString(),
+                id: savedProduct1Id,
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
@@ -159,7 +153,7 @@ describe('Orders endpoints', () => {
             expect(response.body.orders[0].paymentStatus).toBe('Pending');
             expect(response.body.orders[1].products.length).toBe(2);
             expect(response.body.orders[1].products[0].product).toMatchObject({
-                _id: savedProduct1._id.toString(),
+                id: savedProduct1Id,
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
@@ -167,7 +161,7 @@ describe('Orders endpoints', () => {
             });
             expect(response.body.orders[1].products[0].quantity).toBe(1);
             expect(response.body.orders[1].products[1].product).toMatchObject({
-                _id: savedProduct2._id.toString(),
+                id: savedProduct2Id,
                 name: 'Product 2',
                 description: 'Description 2',
                 cost: 20,
@@ -181,62 +175,59 @@ describe('Orders endpoints', () => {
 
     describe('GET /api/v1/order/:id', () => {
         it('should return one order', async () => {
-            const product1 = new Product({
+            const [p1Res] = await db.insert(products).values({
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
                 imageUrl: 'https://example.com/image1.jpg',
                 rating: 4.5,
                 ratings: [
-                    { userId: 'user1', value: 4 },
-                    { userId: 'user2', value: 5 }
+                    { userId: 1, value: 4 },
+                    { userId: 2, value: 5 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const product2 = new Product({
+            const [p2Res] = await db.insert(products).values({
                 name: 'Product 2',
                 description: 'Description 2',
                 cost: 20,
                 imageUrl: 'https://example.com/image2.jpg',
                 rating: 3.5,
                 ratings: [
-                    { userId: 'user1', value: 3 },
-                    { userId: 'user3', value: 4 }
+                    { userId: 1, value: 3 },
+                    { userId: 3, value: 4 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const savedProduct1 = await product1.save();
-            const savedProduct2 = await product2.save();
-            const order1 = new Order({
-                userId: savedUser._id.toString(),
+            const savedProduct1Id = p1Res.insertId;
+            const savedProduct2Id = p2Res.insertId;
+
+            const [o1Res] = await db.insert(orders).values({
+                userId: savedUser.id,
                 products: [
-                    { productId: savedProduct1._id.toString(), quantity: 1 },
-                    { productId: savedProduct2._id.toString(), quantity: 2 }
+                    { productId: savedProduct1Id, quantity: 1 },
+                    { productId: savedProduct2Id, quantity: 2 },
                 ],
                 totalCost: 50,
                 paymentId: '1234',
                 paymentStatus: 'Confirmed',
                 address: savedUser.address,
-                deliveryStatus: 'Pending'
+                deliveryStatus: 'Pending',
             });
-            const order2 = new Order({
-                userId: savedUser._id.toString(),
-                products: [
-                    { productId: product1._id.toString(), quantity: 1 }
-                ],
+            await db.insert(orders).values({
+                userId: savedUser.id,
+                products: [{ productId: savedProduct1Id, quantity: 1 }],
                 totalCost: 10,
                 paymentId: '2344',
                 paymentStatus: 'Pending',
                 address: savedUser.address,
-                deliveryStatus: 'Pending'
+                deliveryStatus: 'Pending',
             });
-            const savedOrder1 = await order1.save();
-            const savedOrder2 = await order2.save();
 
             const response = await request(app)
-                .get(`/api/v1/order/${savedOrder1._id.toString()}`)
+                .get(`/api/v1/order/${o1Res.insertId}`)
                 .set('Cookie', cookie);
 
             expect(response.status).toBe(200);
@@ -247,7 +238,7 @@ describe('Orders endpoints', () => {
             expect(response.body.order.deliveryStatus).toBe('Pending');
             expect(response.body.order.products.length).toBe(2);
             expect(response.body.order.products[0].product).toMatchObject({
-                _id: savedProduct1._id.toString(),
+                id: savedProduct1Id,
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
@@ -255,7 +246,7 @@ describe('Orders endpoints', () => {
             });
             expect(response.body.order.products[0].quantity).toBe(1);
             expect(response.body.order.products[1].product).toMatchObject({
-                _id: savedProduct2._id.toString(),
+                id: savedProduct2Id,
                 name: 'Product 2',
                 description: 'Description 2',
                 cost: 20,
@@ -265,62 +256,42 @@ describe('Orders endpoints', () => {
         });
 
         it('should throw error for access other user order', async () => {
-            const product1 = new Product({
+            const [p1Res] = await db.insert(products).values({
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
                 imageUrl: 'https://example.com/image1.jpg',
                 rating: 4.5,
                 ratings: [
-                    { userId: 'user1', value: 4 },
-                    { userId: 'user2', value: 5 }
+                    { userId: 1, value: 4 },
+                    { userId: 2, value: 5 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const product2 = new Product({
-                name: 'Product 2',
-                description: 'Description 2',
-                cost: 20,
-                imageUrl: 'https://example.com/image2.jpg',
-                rating: 3.5,
-                ratings: [
-                    { userId: 'user1', value: 3 },
-                    { userId: 'user3', value: 4 }
-                ],
-                quantity: 10,
-                vendorId: '1234'
-            });
-            const savedProduct1 = await product1.save();
-            const savedProduct2 = await product2.save();
-            const order1 = new Order({
-                userId: savedUser._id.toString(),
-                products: [
-                    { productId: savedProduct1._id.toString(), quantity: 1 },
-                    { productId: savedProduct2._id.toString(), quantity: 2 }
-                ],
-                totalCost: 50,
+            const savedProduct1Id = p1Res.insertId;
+
+            await db.insert(orders).values({
+                userId: savedUser.id,
+                products: [{ productId: savedProduct1Id, quantity: 1 }],
+                totalCost: 10,
                 paymentId: '1234',
                 paymentStatus: 'Confirmed',
                 address: savedUser.address,
-                deliveryStatus: 'Pending'
+                deliveryStatus: 'Pending',
             });
-            const order2 = new Order({
-                userId: '1234',
-                products: [
-                    { productId: product1._id.toString(), quantity: 1 }
-                ],
+            const [o2Res] = await db.insert(orders).values({
+                userId: 1234,
+                products: [{ productId: savedProduct1Id, quantity: 1 }],
                 totalCost: 10,
                 paymentId: '2344',
                 paymentStatus: 'Pending',
                 address: savedUser.address,
-                deliveryStatus: 'Pending'
+                deliveryStatus: 'Pending',
             });
-            const savedOrder1 = await order1.save();
-            const savedOrder2 = await order2.save();
 
             const response = await request(app)
-                .get(`/api/v1/order/${savedOrder2._id.toString()}`)
+                .get(`/api/v1/order/${o2Res.insertId}`)
                 .set('Cookie', cookie);
 
             expect(response.status).toBe(404);
@@ -331,23 +302,23 @@ describe('Orders endpoints', () => {
 
     describe('POST /api/v1/order/checkout/product', () => {
         it('should create order for product', async () => {
-            const product1 = new Product({
+            const [p1Res] = await db.insert(products).values({
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
                 imageUrl: 'https://example.com/image1.jpg',
                 rating: 4.5,
                 ratings: [
-                    { userId: 'user1', value: 4 },
-                    { userId: 'user2', value: 5 }
+                    { userId: 1, value: 4 },
+                    { userId: 2, value: 5 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const savedProduct1 = await product1.save();
+            const savedProduct1Id = p1Res.insertId;
 
             const response = await request(app)
-                .post(`/api/v1/order/checkout/product?id=${savedProduct1._id.toString()}`)
+                .post(`/api/v1/order/checkout/product?id=${savedProduct1Id}`)
                 .set('Cookie', cookie);
 
             expect(response.status).toBe(200);
@@ -362,81 +333,89 @@ describe('Orders endpoints', () => {
                 offer_id: null,
                 status: 'created',
                 attempts: 0,
-                notes: []
+                notes: [],
             });
-            const orders = await Order.find({ userId: savedUser._id.toString() });
-            expect(orders.length).toBe(1);
-            expect(orders[0].products.length).toBe(1);
-            expect(orders[0].products[0].productId).toBe(savedProduct1._id.toString());
-            expect(orders[0].products[0].quantity).toBe(1);
-            expect(orders[0].paymentId).toBe(response.body.order.id);
-            expect(orders[0].paymentStatus).toBe('Pending');
-            expect(orders[0].deliveryStatus).toBe('Pending');
+            const userOrders = await db
+                .select()
+                .from(orders)
+                .where(eq(orders.userId, savedUser.id));
+            expect(userOrders.length).toBe(1);
+            expect(userOrders[0].products.length).toBe(1);
+            expect(userOrders[0].products[0].productId).toBe(savedProduct1Id);
+            expect(userOrders[0].products[0].quantity).toBe(1);
+            expect(userOrders[0].paymentId).toBe(response.body.order.id);
+            expect(userOrders[0].paymentStatus).toBe('Pending');
+            expect(userOrders[0].deliveryStatus).toBe('Pending');
         });
 
         it('should throw error for invalid product id', async () => {
-            const product1 = new Product({
+            await db.insert(products).values({
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
                 imageUrl: 'https://example.com/image1.jpg',
                 rating: 4.5,
                 ratings: [
-                    { userId: 'user1', value: 4 },
-                    { userId: 'user2', value: 5 }
+                    { userId: 1, value: 4 },
+                    { userId: 2, value: 5 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const savedProduct1 = await product1.save();
 
             const response = await request(app)
-                .post(`/api/v1/order/checkout/product?id=60b6f7b9e1b9f3a5e8f1b0a1`)
+                .post('/api/v1/order/checkout/product?id=999999')
                 .set('Cookie', cookie);
 
             expect(response.status).toBe(404);
             expect(response.body.success).toBe(true);
-            expect(response.body.error).toBe("Product not found");
+            expect(response.body.error).toBe('Product not found');
         });
     });
 
     describe('POST /api/v1/order/checkout/cart', () => {
         it('should create order for user cart', async () => {
-            const product1 = new Product({
+            const [p1Res] = await db.insert(products).values({
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
                 imageUrl: 'https://example.com/image1.jpg',
                 rating: 4.5,
                 ratings: [
-                    { userId: 'user1', value: 4 },
-                    { userId: 'user2', value: 5 }
+                    { userId: 1, value: 4 },
+                    { userId: 2, value: 5 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const product2 = new Product({
+            const [p2Res] = await db.insert(products).values({
                 name: 'Product 2',
                 description: 'Description 2',
                 cost: 20,
                 imageUrl: 'https://example.com/image2.jpg',
                 rating: 3.5,
                 ratings: [
-                    { userId: 'user1', value: 3 },
-                    { userId: 'user3', value: 4 }
+                    { userId: 1, value: 3 },
+                    { userId: 3, value: 4 },
                 ],
                 quantity: 20,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const savedProduct1 = await product1.save();
-            const savedProduct2 = await product2.save();
+            const savedProduct1Id = p1Res.insertId;
+            const savedProduct2Id = p2Res.insertId;
 
-            savedUser.cart.push({ productId: savedProduct1._id.toString(), quantity: 1 });
-            savedUser.cart.push({ productId: savedProduct2._id.toString(), quantity: 2 });
-            await savedUser.save();
+            await db
+                .update(users)
+                .set({
+                    cart: [
+                        { productId: savedProduct1Id, quantity: 1 },
+                        { productId: savedProduct2Id, quantity: 2 },
+                    ],
+                })
+                .where(eq(users.id, savedUser.id));
 
             const response = await request(app)
-                .post(`/api/v1/order/checkout/cart`)
+                .post('/api/v1/order/checkout/cart')
                 .set('Cookie', cookie);
 
             expect(response.status).toBe(200);
@@ -451,180 +430,195 @@ describe('Orders endpoints', () => {
                 offer_id: null,
                 status: 'created',
                 attempts: 0,
-                notes: []
+                notes: [],
             });
-            const orders = await Order.find({ userId: savedUser._id.toString() });
-            expect(orders.length).toBe(1);
-            expect(orders[0].products.length).toBe(2);
-            expect(orders[0].products[0].productId).toBe(savedProduct1._id.toString());
-            expect(orders[0].products[0].quantity).toBe(1);
-            expect(orders[0].products[1].productId).toBe(savedProduct2._id.toString());
-            expect(orders[0].products[1].quantity).toBe(2);
-            expect(orders[0].paymentId).toBe(response.body.order.id);
-            expect(orders[0].paymentStatus).toBe('Pending');
-            expect(orders[0].deliveryStatus).toBe('Pending');
+            const userOrders = await db
+                .select()
+                .from(orders)
+                .where(eq(orders.userId, savedUser.id));
+            expect(userOrders.length).toBe(1);
+            expect(userOrders[0].products.length).toBe(2);
+            expect(userOrders[0].products[0].productId).toBe(savedProduct1Id);
+            expect(userOrders[0].products[0].quantity).toBe(1);
+            expect(userOrders[0].products[1].productId).toBe(savedProduct2Id);
+            expect(userOrders[0].products[1].quantity).toBe(2);
+            expect(userOrders[0].paymentId).toBe(response.body.order.id);
+            expect(userOrders[0].paymentStatus).toBe('Pending');
+            expect(userOrders[0].deliveryStatus).toBe('Pending');
         });
 
         it('should throw error for cart empty', async () => {
             const response = await request(app)
-                .post(`/api/v1/order/checkout/cart`)
+                .post('/api/v1/order/checkout/cart')
                 .set('Cookie', cookie);
 
             expect(response.status).toBe(400);
             expect(response.body.success).toBe(true);
-            expect(response.body.error).toBe("Cart is empty");
+            expect(response.body.error).toBe('Cart is empty');
         });
     });
 
     describe('POST /api/v1/order/verify', () => {
         it('should verify order payment', async () => {
-            const product1 = new Product({
+            const [p1Res] = await db.insert(products).values({
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
                 imageUrl: 'https://example.com/image1.jpg',
                 rating: 4.5,
                 ratings: [
-                    { userId: 'user1', value: 4 },
-                    { userId: 'user2', value: 5 }
+                    { userId: 1, value: 4 },
+                    { userId: 2, value: 5 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const product2 = new Product({
+            const [p2Res] = await db.insert(products).values({
                 name: 'Product 2',
                 description: 'Description 2',
                 cost: 20,
                 imageUrl: 'https://example.com/image2.jpg',
                 rating: 3.5,
                 ratings: [
-                    { userId: 'user1', value: 3 },
-                    { userId: 'user3', value: 4 }
+                    { userId: 1, value: 3 },
+                    { userId: 3, value: 4 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const savedProduct1 = await product1.save();
-            const savedProduct2 = await product2.save();
-            const order1 = new Order({
-                userId: savedUser._id.toString(),
+            const savedProduct1Id = p1Res.insertId;
+            const savedProduct2Id = p2Res.insertId;
+
+            const [o1Res] = await db.insert(orders).values({
+                userId: savedUser.id,
                 products: [
-                    { productId: savedProduct1._id.toString(), quantity: 1 },
-                    { productId: savedProduct2._id.toString(), quantity: 2 }
+                    { productId: savedProduct1Id, quantity: 1 },
+                    { productId: savedProduct2Id, quantity: 2 },
                 ],
                 totalCost: 50,
                 paymentId: '1234',
                 paymentStatus: 'Pending',
                 address: savedUser.address,
-                deliveryStatus: 'Pending'
+                deliveryStatus: 'Pending',
             });
-            const savedOrder1 = await order1.save();
+            const [savedOrder1] = await db
+                .select()
+                .from(orders)
+                .where(eq(orders.id, o1Res.insertId));
 
-            const body = savedOrder1.paymentId + "|" + "181738901";
-
+            const body = savedOrder1.paymentId + '|' + '181738901';
             const expectedSignature = crypto
-                .createHmac("sha256", process.env.RAZORPAY_API_SECRET)
+                .createHmac('sha256', process.env.RAZORPAY_API_SECRET)
                 .update(body.toString())
-                .digest("hex");
+                .digest('hex');
 
             const response = await request(app)
-                .post(`/api/v1/order/verify`)
-                .send(
-                    {
-                        razorpay_order_id: savedOrder1.paymentId,
-                        razorpay_payment_id: "181738901",
-                        razorpay_signature: expectedSignature
-                    }
-                )
+                .post('/api/v1/order/verify')
+                .send({
+                    razorpay_order_id: savedOrder1.paymentId,
+                    razorpay_payment_id: '181738901',
+                    razorpay_signature: expectedSignature,
+                })
                 .set('Accept', 'application/x-www-form-urlencoded')
                 .set('Cookie', cookie);
 
             expect(response.status).toBe(302);
-            expect(response.headers.location).toBe(`http://localhost:3000/paymentsuccess?reference=${savedOrder1._id.toString()}`);
-            const orders = await Order.find({ userId: savedUser._id.toString() });
-            expect(orders.length).toBe(1);
-            expect(orders[0].products.length).toBe(2);
-            expect(orders[0].products[0].productId).toBe(savedProduct1._id.toString());
-            expect(orders[0].products[0].quantity).toBe(1);
-            expect(orders[0].products[1].productId).toBe(savedProduct2._id.toString());
-            expect(orders[0].products[1].quantity).toBe(2);
-            expect(orders[0].paymentStatus).toBe('Confirmed');
-            expect(orders[0].deliveryStatus).toBe('Pending');
+            expect(response.headers.location).toBe(
+                `http://localhost:3000/paymentsuccess?reference=${savedOrder1.id}`
+            );
+            const userOrders = await db
+                .select()
+                .from(orders)
+                .where(eq(orders.userId, savedUser.id));
+            expect(userOrders.length).toBe(1);
+            expect(userOrders[0].products.length).toBe(2);
+            expect(userOrders[0].products[0].productId).toBe(savedProduct1Id);
+            expect(userOrders[0].products[0].quantity).toBe(1);
+            expect(userOrders[0].products[1].productId).toBe(savedProduct2Id);
+            expect(userOrders[0].products[1].quantity).toBe(2);
+            expect(userOrders[0].paymentStatus).toBe('Confirmed');
+            expect(userOrders[0].deliveryStatus).toBe('Pending');
         });
 
         it('should throw error for invalid order payment', async () => {
-            const product1 = new Product({
+            const [p1Res] = await db.insert(products).values({
                 name: 'Product 1',
                 description: 'Description 1',
                 cost: 10,
                 imageUrl: 'https://example.com/image1.jpg',
                 rating: 4.5,
                 ratings: [
-                    { userId: 'user1', value: 4 },
-                    { userId: 'user2', value: 5 }
+                    { userId: 1, value: 4 },
+                    { userId: 2, value: 5 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const product2 = new Product({
+            const [p2Res] = await db.insert(products).values({
                 name: 'Product 2',
                 description: 'Description 2',
                 cost: 20,
                 imageUrl: 'https://example.com/image2.jpg',
                 rating: 3.5,
                 ratings: [
-                    { userId: 'user1', value: 3 },
-                    { userId: 'user3', value: 4 }
+                    { userId: 1, value: 3 },
+                    { userId: 3, value: 4 },
                 ],
                 quantity: 10,
-                vendorId: '1234'
+                vendorId: 1234,
             });
-            const savedProduct1 = await product1.save();
-            const savedProduct2 = await product2.save();
-            const order1 = new Order({
-                userId: savedUser._id.toString(),
+            const savedProduct1Id = p1Res.insertId;
+            const savedProduct2Id = p2Res.insertId;
+
+            const [o1Res] = await db.insert(orders).values({
+                userId: savedUser.id,
                 products: [
-                    { productId: savedProduct1._id.toString(), quantity: 1 },
-                    { productId: savedProduct2._id.toString(), quantity: 2 }
+                    { productId: savedProduct1Id, quantity: 1 },
+                    { productId: savedProduct2Id, quantity: 2 },
                 ],
                 totalCost: 50,
                 paymentId: '1234',
                 paymentStatus: 'Pending',
                 address: savedUser.address,
-                deliveryStatus: 'Pending'
+                deliveryStatus: 'Pending',
             });
-            const savedOrder1 = await order1.save();
+            const [savedOrder1] = await db
+                .select()
+                .from(orders)
+                .where(eq(orders.id, o1Res.insertId));
 
-            const body = savedOrder1.paymentId + "|" + "181738901";
-
+            const body = savedOrder1.paymentId + '|' + '181738901';
             const expectedSignature = crypto
-                .createHmac("sha256", process.env.RAZORPAY_API_SECRET)
+                .createHmac('sha256', process.env.RAZORPAY_API_SECRET)
                 .update(body.toString())
-                .digest("hex");
+                .digest('hex');
 
             const response = await request(app)
-                .post(`/api/v1/order/verify`)
-                .send(
-                    {
-                        razorpay_order_id: savedOrder1.paymentId,
-                        razorpay_payment_id: "167627874",
-                        razorpay_signature: expectedSignature
-                    }
-                )
+                .post('/api/v1/order/verify')
+                .send({
+                    razorpay_order_id: savedOrder1.paymentId,
+                    razorpay_payment_id: '167627874',
+                    razorpay_signature: expectedSignature,
+                })
                 .set('Accept', 'application/x-www-form-urlencoded')
                 .set('Cookie', cookie);
 
             expect(response.status).toBe(302);
-            expect(response.headers.location).toBe(`http://localhost:3000/paymentfailure?reference=${savedOrder1._id.toString()}`);
-            const orders = await Order.find({ userId: savedUser._id.toString() });
-            expect(orders.length).toBe(1);
-            expect(orders[0].products.length).toBe(2);
-            expect(orders[0].products[0].productId).toBe(savedProduct1._id.toString());
-            expect(orders[0].products[0].quantity).toBe(1);
-            expect(orders[0].products[1].productId).toBe(savedProduct2._id.toString());
-            expect(orders[0].products[1].quantity).toBe(2);
-            expect(orders[0].paymentStatus).toBe('Pending');
-            expect(orders[0].deliveryStatus).toBe('Pending');
+            expect(response.headers.location).toBe(
+                `http://localhost:3000/paymentfailure?reference=${savedOrder1.id}`
+            );
+            const userOrders = await db
+                .select()
+                .from(orders)
+                .where(eq(orders.userId, savedUser.id));
+            expect(userOrders.length).toBe(1);
+            expect(userOrders[0].products.length).toBe(2);
+            expect(userOrders[0].products[0].productId).toBe(savedProduct1Id);
+            expect(userOrders[0].products[0].quantity).toBe(1);
+            expect(userOrders[0].products[1].productId).toBe(savedProduct2Id);
+            expect(userOrders[0].products[1].quantity).toBe(2);
+            expect(userOrders[0].paymentStatus).toBe('Pending');
+            expect(userOrders[0].deliveryStatus).toBe('Pending');
         });
     });
 });

@@ -1,6 +1,6 @@
 # MERN E-commerce Project
 
-This project is a fullstack online ecommerce website. It provides a RESTful API built using Node.js, Express.js, and MongoDB, enabling users to authenticate, manage products, create orders, and handle payments. And providing a interactive UI that has been built using React.js. The backend also integrates with the Razorpay payment gateway for secure and efficient payment processing.
+This project is a fullstack online ecommerce website. It provides a RESTful API built using Node.js, Express.js, MySQL (via `mysql2`), and Drizzle ORM, enabling users to authenticate, manage products, create orders, and handle payments. And providing a interactive UI that has been built using React.js. The backend also integrates with the Razorpay payment gateway for secure and efficient payment processing.
 
 ## Features
 
@@ -31,7 +31,7 @@ To use this API, follow the instructions below:
 - Create a `.env` file in the root directory of the project.
 - Open the `.env` file and add the following lines:
 ```
-MONGO_URL='<MongoDB_Url>'
+DATABASE_URL='mysql://root:password@localhost:3306/ecommerce'
 PORT=3001
 JWT_SECRET='512 bit Jwt_Secret'
 REFRESH_TOKEN_SECRET='512 bit Jwt_Secret'
@@ -53,6 +53,6 @@ The API provides appropriate error responses in case of invalid requests or serv
 
 ## Acknowledgements
 - Express.js - Fast, unopinionated, minimalist web framework for Node.js.
-- Mongoose - Elegant MongoDB object modeling for Node.js.
+- MySQL2 & Drizzle ORM - Type-safe SQL ORM for Node.js and MySQL.
 
 Please refer to the documentation of the used libraries and frameworks for more details on their usage and configuration.

@@ -1,25 +1,26 @@
 import request from 'supertest';
-import User from '../models/User.js'
 import bcrypt from 'bcrypt';
+import { eq } from 'drizzle-orm';
 import app from '../app.js';
-import { mongoConnect, mongoDisconnect } from '../services/mongo.js';
+import { db, dbConnect, dbDisconnect } from '../db/index.js';
+import { users } from '../db/schema.js';
 
 describe('Product endpoints', () => {
     const password = 'P@ssw0rd';
     let cookie = null;
 
     beforeAll(async () => {
-        await mongoConnect();
-        await User.deleteMany();
+        await dbConnect();
+        await db.delete(users);
     });
 
     afterAll(async () => {
-        await User.deleteMany();
-        await mongoDisconnect();
+        await db.delete(users);
+        await dbDisconnect();
     });
 
     afterEach(async () => {
-        await User.deleteMany();
+        await db.delete(users);
     });
 
     describe('GET /api/v1/', () => {
@@ -37,15 +38,13 @@ describe('Product endpoints', () => {
         it('should register new user', async () => {
             const response = await request(app)
                 .post('/api/v1/auth/register')
-                .send(
-                    {
-                        firstName: 'Ashish',
-                        lastName: "Something",
-                        email: 'register@gmail.com',
-                        password,
-                        address: 'Kathmandu'
-                    }
-                )
+                .send({
+                    firstName: 'Ashish',
+                    lastName: 'Something',
+                    email: 'register@gmail.com',
+                    password,
+                    address: 'Kathmandu',
+                })
                 .set('Accept', 'application/json');
 
             expect(response.status).toBe(201);
@@ -56,14 +55,12 @@ describe('Product endpoints', () => {
         it('should throw error for invalid data to register new user', async () => {
             const response = await request(app)
                 .post('/api/v1/auth/register')
-                .send(
-                    {
-                        firstName: 'Ashish',
-                        lastName: "This last name is too long to be accepted by the schema",
-                        email: 'register@gmail.com',
-                        password
-                    }
-                )
+                .send({
+                    firstName: 'Ashish',
+                    lastName: 'This last name is too long to be accepted by the schema',
+                    email: 'register@gmail.com',
+                    password,
+                })
                 .set('Accept', 'application/json');
 
             expect(response.status).toBe(400);
@@ -76,25 +73,27 @@ describe('Product endpoints', () => {
         it('should login registered user', async () => {
             const salt = await bcrypt.genSalt();
             const hashedPassword = await bcrypt.hash(password, salt);
-            const user = new User({
+            await db.insert(users).values({
                 firstName: 'Ashish',
-                lastName: "Something",
+                lastName: 'Something',
                 email: 'testing@gmail.com',
                 password: hashedPassword,
                 address: 'Kathmandu',
-            })
-            const savedUser = await user.save();
+                cart: [],
+            });
+            const [savedUser] = await db
+                .select()
+                .from(users)
+                .where(eq(users.email, 'testing@gmail.com'));
 
             const response = await request(app)
-                .post(`/api/v1/auth/login`)
-                .send(
-                    {
-                        email: savedUser.email,
-                        password: password
-                    }
-                )
+                .post('/api/v1/auth/login')
+                .send({
+                    email: savedUser.email,
+                    password,
+                })
                 .set('Accept', 'application/json');
-            
+
             expect(response.status).toBe(200);
             expect(response.body.success).toBe(true);
             expect(response.body.user).toMatchObject({
@@ -103,50 +102,54 @@ describe('Product endpoints', () => {
                 lastName: savedUser.lastName,
                 address: savedUser.address,
                 cart: [],
-                occupation: null
+                occupation: null,
             });
-            
+
             cookie = response.headers['set-cookie'][0].split(';')[0];
-        })
+        });
 
         it('should throw error for invalid credentials by registered user', async () => {
             const salt = await bcrypt.genSalt();
             const hashedPassword = await bcrypt.hash(password, salt);
-            const user = new User({
+            await db.insert(users).values({
                 firstName: 'Ashish',
-                lastName: "Something",
+                lastName: 'Something',
                 email: 'testing@gmail.com',
                 password: hashedPassword,
                 address: 'Kathmandu',
-            })
-            const savedUser = await user.save();
+                cart: [],
+            });
+            const [savedUser] = await db
+                .select()
+                .from(users)
+                .where(eq(users.email, 'testing@gmail.com'));
 
             const response = await request(app)
-                .post(`/api/v1/auth/login`)
-                .send(
-                    {
-                        email: savedUser.email,
-                        password: password+'1'
-                    }
-                )
+                .post('/api/v1/auth/login')
+                .send({
+                    email: savedUser.email,
+                    password: password + '1',
+                })
                 .set('Accept', 'application/json');
-            
+
             expect(response.status).toBe(400);
             expect(response.body.success).toBe(false);
             expect(response.body.error).toBe('Invalid credentials');
-        })
+        });
     });
 
     describe('GET /api/v1/auth/logout', () => {
         it('should logout user', async () => {
             const response = await request(app)
-                .post(`/api/v1/auth/logout`)
+                .post('/api/v1/auth/logout')
                 .set('Cookie', [cookie]);
-            
+
             expect(response.status).toBe(200);
             expect(response.body.success).toBe(true);
             expect(response.headers['set-cookie'].length).toBe(1);
-            expect(response.headers['set-cookie'][0]).toBe('token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT');
-        })
+            expect(response.headers['set-cookie'][0]).toBe(
+                'token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT'
+            );
+        });
     });
 });

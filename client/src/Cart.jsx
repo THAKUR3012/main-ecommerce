@@ -74,7 +74,7 @@ const Cart = () => {
                 <Box>
                     <Stack h={"65vh"} alignItems="center" justifyContent="center" direction={["column", "row"]}>
                         {products.map((product) => (
-                            <CartCard key={product._id} product_id={product._id} amount={product.cost} img={product.imageUrl} quantity={product.quantity} />
+                            <CartCard key={product.id} product_id={product.id} amount={product.cost} img={product.imageUrl} quantity={product.quantity} />
                         ))}
                     </Stack>
                     <Stack mt={4} align="center">

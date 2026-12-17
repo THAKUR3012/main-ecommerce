@@ -91,7 +91,7 @@ const Home = () => {
         <Box>
           <Stack h={"80vh"} alignItems="center" justifyContent="center" direction={["column", "row"]}>
             {products.map((product) => (
-              <Card key={product._id} name={product.name} product_id={product._id} amount={product.cost} img={product.imageUrl} checkoutHandler={checkoutHandler} addToCartHandler={addToCartHandler}/>
+              <Card key={product.id} name={product.name} product_id={product.id} amount={product.cost} img={product.imageUrl} checkoutHandler={checkoutHandler} addToCartHandler={addToCartHandler}/>
             ))}
           </Stack>
         </Box>
